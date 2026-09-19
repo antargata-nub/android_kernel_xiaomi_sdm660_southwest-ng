@@ -1238,6 +1238,17 @@ config CHECKPOINT_RESTORE
 
 	  If unsure, say N here.
 
+config SCHED_BORE
+	bool "Burst-Oriented Response Enhancer"
+	default y
+	help
+	  Score CFS tasks by burst time (runtime since last sleep
+	  or yield) and stretch vruntime for greedy tasks so short
+	  interactive bursts win pick_next. Placement is unchanged.
+	  Toggle at runtime with kernel.sched_bore.
+
+	  If unsure, say Y.
+
 config SCHED_AUTOGROUP
 	bool "Automatic process group scheduling"
 	select CGROUPS
