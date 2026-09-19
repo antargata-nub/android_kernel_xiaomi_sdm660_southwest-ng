@@ -3446,6 +3446,7 @@ int sched_fork(unsigned long clone_flags, struct task_struct *p)
 void sched_post_fork(struct task_struct *p)
 {
 	uclamp_post_fork(p);
+	task_fork_bore(p);
 }
 
 u64 to_ratio(u64 period, u64 runtime)
