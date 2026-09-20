@@ -17,6 +17,25 @@ static u8 effective_prio_bore(struct task_struct *p)
 	return prio;
 }
 
+static u64 bore_eevdf_slice(struct task_struct *p)
+{
+	u8 score = bore_apply_score(p);
+	u64 slice = sysctl_sched_min_granularity;
+
+	if (score)
+		slice >>= score / 8;
+	if (slice < 100000ULL)
+		slice = 100000ULL;
+	return slice;
+}
+
+#ifndef CONFIG_SCHED_EEVDF
+static inline void sched_eevdf_apply_slice(struct sched_entity *se, u64 slice) { }
+#else
+/* Stub: this 4.19 EEVDF backport has no sched_entity deadline/slice fields. */
+void sched_eevdf_apply_slice(struct sched_entity *se, u64 slice) { }
+#endif
+
 static void bore_eevdf_commit(struct task_struct *p)
 {
 	if (p->bore.stop_update)
@@ -26,5 +45,6 @@ static void bore_eevdf_commit(struct task_struct *p)
 
 	p->bore.stop_update = 1;
 	reweight_task(p, effective_prio_bore(p));
+	sched_eevdf_apply_slice(&p->se, bore_eevdf_slice(p));
 	p->bore.stop_update = 0;
 }
