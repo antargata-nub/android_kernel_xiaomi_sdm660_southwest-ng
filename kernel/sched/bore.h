@@ -5,10 +5,12 @@
 #ifdef CONFIG_SCHED_BORE
 extern u32 sched_bore;
 extern u32 sched_burst_inherit_type;
-extern u32 sched_burst_smoothness;
+extern u32 sched_burst_smoothness_long;
+extern u32 sched_burst_smoothness_short;
 extern u32 sched_burst_penalty_offset;
 extern u32 sched_burst_penalty_scale;
 extern u32 sched_burst_cache_lifetime;
+extern u32 sched_burst_softirq_scale;
 DECLARE_STATIC_KEY_TRUE(sched_bore_enabled);
 
 void sched_init_bore(void);

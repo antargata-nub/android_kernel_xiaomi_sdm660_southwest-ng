@@ -10,10 +10,12 @@
 u32 __read_mostly sched_bore = 1;
 DEFINE_STATIC_KEY_TRUE(sched_bore_enabled);
 u32 __read_mostly sched_burst_inherit_type = 2;
-u32 __read_mostly sched_burst_smoothness = 1;
+u32 __read_mostly sched_burst_smoothness_long = 1;
+u32 __read_mostly sched_burst_smoothness_short = 1;
 u32 __read_mostly sched_burst_penalty_offset = 24;
 u32 __read_mostly sched_burst_penalty_scale = 1280;
 u32 __read_mostly sched_burst_cache_lifetime = 60000000;
+u32 __read_mostly sched_burst_softirq_scale = 512;
 
 #define BORE_MAX_PENALTY ((40U << 8) - 1)
 
@@ -45,13 +47,18 @@ static u32 calc_burst_penalty(u64 burst_time)
 	return scaled;
 }
 
+/*
+ * Smooth the barrier between two bursts. Increases are absorbed slower than
+ * decreases, so a task that keeps bursting stays penalised. Upstream BORE
+ * exposes the two rates separately (smoothness_long / smoothness_short).
+ */
 static u32 binary_smooth(u32 new, u32 old)
 {
 	s32 inc = (s32)new - (s32)old;
 
 	if (inc >= 0)
-		return old + ((u32)inc >> sched_burst_smoothness);
-	return new;
+		return old + ((u32)inc >> sched_burst_smoothness_long);
+	return new + ((u32)-inc >> sched_burst_smoothness_short);
 }
 
 static void bore_set_penalty(struct task_struct *p)
@@ -68,6 +75,20 @@ static void bore_set_penalty(struct task_struct *p)
 	p->bore.penalty = pen;
 }
 
+/*
+ * Softirq context runs on borrowed task time: ksoftirqd or whichever task
+ * happened to be interrupted. Linux folds softirq cycles into the task it
+ * interrupts, so a networking or storage burst would otherwise be scored
+ * against an innocent task's burst time. Attenuate that delta instead of
+ * dropping it, so ksoftirqd-like workers keep converging to a real score.
+ */
+static u64 bore_softirq_scaled(u64 delta_exec)
+{
+	if (!in_serving_softirq() || !sched_burst_softirq_scale)
+		return delta_exec;
+	return mul_u64_u32_shr(delta_exec, sched_burst_softirq_scale, 10);
+}
+
 void update_curr_bore(struct task_struct *p, u64 delta_exec)
 {
 	u32 curr;
@@ -75,7 +96,7 @@ void update_curr_bore(struct task_struct *p, u64 delta_exec)
 	if (!bore_enabled())
 		return;
 
-	p->bore.burst_time += delta_exec;
+	p->bore.burst_time += bore_softirq_scaled(delta_exec);
 	curr = calc_burst_penalty(p->bore.burst_time);
 	p->bore.curr_penalty = curr;
 	if (curr <= p->bore.prev_penalty)
@@ -193,6 +214,8 @@ static u32 inherit_from_thread_group(struct task_struct *p, u64 now)
 	struct task_struct *t;
 	u32 cnt = 0, sum = 0, scan = 0, avg;
 
+	if (!leader || !leader->signal)
+		return 0;
 	if (now - leader->bore.group_burst_cached <= sched_burst_cache_lifetime)
 		return leader->bore.group_burst;
 
@@ -280,6 +303,7 @@ static int sched_bore_sysctl(struct ctl_table *table, int write,
 static int bore_three = 3;
 static int bore_sixfour = 64;
 static int bore_12bit = 4095;
+static int bore_1024 = 1024;
 
 static struct ctl_table sched_bore_table[] = {
 	{
@@ -301,8 +325,17 @@ static struct ctl_table sched_bore_table[] = {
 		.extra2		= &bore_two,
 	},
 	{
-		.procname	= "sched_burst_smoothness",
-		.data		= &sched_burst_smoothness,
+		.procname	= "sched_burst_smoothness_long",
+		.data		= &sched_burst_smoothness_long,
+		.maxlen		= sizeof(u32),
+		.mode		= 0644,
+		.proc_handler	= proc_dointvec_minmax,
+		.extra1		= &bore_zero,
+		.extra2		= &bore_three,
+	},
+	{
+		.procname	= "sched_burst_smoothness_short",
+		.data		= &sched_burst_smoothness_short,
 		.maxlen		= sizeof(u32),
 		.mode		= 0644,
 		.proc_handler	= proc_dointvec_minmax,
@@ -333,6 +366,15 @@ static struct ctl_table sched_bore_table[] = {
 		.maxlen		= sizeof(u32),
 		.mode		= 0644,
 		.proc_handler	= proc_dointvec,
+	},
+	{
+		.procname	= "sched_burst_softirq_scale",
+		.data		= &sched_burst_softirq_scale,
+		.maxlen		= sizeof(u32),
+		.mode		= 0644,
+		.proc_handler	= proc_dointvec_minmax,
+		.extra1		= &bore_zero,
+		.extra2		= &bore_1024,
 	},
 	{ }
 };
