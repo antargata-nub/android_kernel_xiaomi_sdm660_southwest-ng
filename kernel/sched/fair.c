@@ -4197,6 +4197,25 @@ place_entity(struct cfs_rq *cfs_rq, struct sched_entity *se, int initial)
 			}
 #endif
 		}
+
+		/*
+		 * BORE: bursty sleepers should not get full wakeup credit.
+		 * Add back a share of the sleep credit, scaled by the same
+		 * wmult factor used for running vruntime. A zero-score task
+		 * keeps the normal CFS placement.
+		 */
+		if (bore_enabled() && entity_is_task(se)) {
+			u8 score = bore_apply_score(task_of(se));
+
+			if (score) {
+				u64 penalty = mul_u64_u32_shr(thresh,
+						sched_prio_to_wmult[score], 22);
+
+				if (penalty > thresh)
+					penalty = thresh;
+				vruntime += penalty;
+			}
+		}
 	}
 
 	/*
