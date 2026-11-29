@@ -4034,6 +4034,8 @@ void sched_exec(void)
 	unsigned long flags;
 	int dest_cpu;
 
+	reset_task_bore(p);
+
 	raw_spin_lock_irqsave(&p->pi_lock, flags);
 	dest_cpu = p->sched_class->select_task_rq(p, task_cpu(p), SD_BALANCE_EXEC, 0, 1);
 	if (dest_cpu == smp_processor_id())
